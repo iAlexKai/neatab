@@ -158,6 +158,54 @@ export function tabSections(tabs, groups = []) {
   return sections;
 }
 
+// Pinyin collation files every Chinese title after the Latin ones. Sorting by first letter files
+// 飞书 under F beside Figma instead: a Chinese character's letter is the last boundary it sorts after.
+const PINYIN = [['A', '阿'], ['B', '八'], ['C', '嚓'], ['D', '哒'], ['E', '妸'], ['F', '发'], ['G', '旮'], ['H', '哈'],
+  ['J', '讥'], ['K', '咔'], ['L', '垃'], ['M', '妈'], ['N', '拏'], ['O', '噢'], ['P', '妑'], ['Q', '七'], ['R', '呥'],
+  ['S', '扨'], ['T', '它'], ['W', '穵'], ['X', '夕'], ['Y', '丫'], ['Z', '帀']];
+const titles = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
+
+// A–Z for Latin and Chinese titles; '' (sorted first) for digits, symbols and other scripts.
+export function initialLetter(title) {
+  const first = [...(title || '').trim()][0] || '';
+  if (/[a-z]/i.test(first)) return first.toUpperCase();
+  if (!/\p{Script=Han}/u.test(first)) return '';
+  let letter = '';
+  for (const [name, boundary] of PINYIN) {
+    if (titles.compare(first, boundary) < 0) break;
+    letter = name;
+  }
+  return letter;
+}
+
+const SORTS = {
+  title: (a, b) => initialLetter(a.title).localeCompare(initialLetter(b.title)) || titles.compare(a.title || '', b.title || ''),
+  // The tab on screen counts as used right now.
+  recent: (a, b) => (b.active ? Infinity : b.lastActive) - (a.active ? Infinity : a.lastActive)
+};
+
+// Moves that sort one window's tab strip. Pinned and `fixed` tabs stay put, and each tab group, like
+// each stretch of ungrouped tabs, is sorted within itself, so no tab changes group and no group moves.
+// Apply the moves in order: each puts one tab at its final index.
+export function sortPlan(tabs, by, fixed = () => false) {
+  const compare = SORTS[by];
+  const runs = [];
+  for (const tab of [...tabs].sort((a, b) => a.index - b.index)) {
+    const key = tab.pinned || fixed(tab) ? null : tab.groupId >= 0 ? tab.groupId : -1;
+    const last = runs.at(-1);
+    if (key !== null && last?.key === key) last.tabs.push(tab);
+    else runs.push({key, tabs: [tab]});
+  }
+  const moves = [];
+  for (const {key, tabs: run} of runs) {
+    if (key === null) continue;
+    const sorted = [...run].sort((a, b) => compare(a, b) || a.index - b.index);
+    if (sorted.every((tab, k) => tab === run[k])) continue;
+    sorted.forEach((tab, k) => moves.push({id: tab.id, index: run[0].index + k}));
+  }
+  return moves;
+}
+
 // Memory release: tabs unused this long are discarded. The user picks one of these, in minutes.
 export const DISCARD_CHOICES = [30, 60, 120, 360];
 export const DISCARD_MINUTES = 60;

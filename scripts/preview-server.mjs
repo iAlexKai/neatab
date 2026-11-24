@@ -44,6 +44,11 @@ function installPreview(items,open,groups) {
     if(message.type==='close-inactive') return close(idle(message.minIdle).map(t=>t.id).filter(id=>message.ids.includes(id)));
     if(message.type==='close-duplicates') return close(open.filter(t=>t.duplicate==='close'&&message.ids.includes(t.id)).map(t=>t.id));
     if(message.type==='close-tab') return close([message.id]);
+    if(message.type==='sort-tabs'){const before=open.map(t=>({id:t.id,windowId:t.windowId,index:t.index}));
+      const key=message.by==='title'?(a,b)=>a.title.localeCompare(b.title,'zh-CN'):(a,b)=>(b.active?Infinity:b.lastActive)-(a.active?Infinity:a.lastActive);
+      for(const w of new Set(open.map(t=>t.windowId))){const strip=open.filter(t=>t.windowId===w&&!t.pinned).sort(key);strip.forEach((t,i)=>{t.index=100+i;});}
+      return {ok:true,moved:open.length,previous:before};}
+    if(message.type==='restore-order'){for(const p of message.items){const t=open.find(t=>t.id===p.id);if(t)t.index=p.index;}return {ok:true};}
     if(message.type==='restore-closed'){open.push(...message.items.map((t,i)=>({...t,id:100+open.length+i,lastActive:Date.now()})));flag();return {ok:true,restored:message.items.length};}
     if(message.type==='settings') state.settings={scope:message.scope,previews:message.previews,autoDiscard:message.autoDiscard,discardAfter:message.discardAfter};
     return {ok:true};

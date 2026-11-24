@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {RecentTabs, LIMIT, safeURL, inactiveTabs, duplicateTabs, lastActive, INACTIVE_MS, discardCandidates, wouldPromptOnLeave, DISCARD_CHOICES, DISCARD_MINUTES, PRESSURE_IDLE_MS, DISCARD_MS, addAway, AWAY_IDLE_SECONDS} from '../extension/core.mjs';
+import {RecentTabs, LIMIT, safeURL, inactiveTabs, duplicateTabs, lastActive, INACTIVE_MS, discardCandidates, wouldPromptOnLeave, sortPlan, DISCARD_CHOICES, DISCARD_MINUTES, PRESSURE_IDLE_MS, DISCARD_MS, addAway, AWAY_IDLE_SECONDS} from '../extension/core.mjs';
 
 class Event {
   handlers = [];
@@ -44,6 +44,11 @@ async function harness(seed = {}) {
       discard:async id=>{operations.push(['discard',id]);const tab=data.find(t=>t.id===id);if(!tab||tab.active)throw new Error('Cannot discard');tab.discarded=true;return {...tab};},
       remove:async ids=>{operations.push(['remove',...ids]);for(const id of ids){const i=data.findIndex(t=>t.id===id);if(i>=0)data.splice(i,1);}},
       create:async props=>{operations.push(['create',props.url,props.windowId,props.index]);return {id:100+operations.length,...props};},
+      move:async(id,{index})=>{operations.push(['move',id,index]);const tab=data.find(t=>t.id===id);if(!tab)throw new Error('No tab');
+        const strip=data.filter(t=>t.windowId===tab.windowId).sort((a,b)=>a.index-b.index).filter(t=>t!==tab);
+        strip.splice(index,0,tab);strip.forEach((t,i)=>{t.index=i;});return {...tab};},
+      group:async({groupId,tabIds})=>{operations.push(['group',groupId,...tabIds]);},
+      ungroup:async id=>{operations.push(['ungroup',id]);},
       captureVisibleTab:async()=>{operations.push(['capture']);return 'data:image/jpeg;base64,AAAA';},
       onActivated:new Event(),onUpdated:new Event(),onCreated:new Event(),onRemoved:new Event(),onAttached:new Event(),onReplaced:new Event()}
   };
@@ -60,7 +65,7 @@ async function harness(seed = {}) {
       return {size:3,arrayBuffer:async()=>Uint8Array.from([255,216,255]).buffer};
     }
   }
-  const context = vm.createContext({chrome,RecentTabs,LIMIT,safeURL,inactiveTabs,duplicateTabs,lastActive,INACTIVE_MS,discardCandidates,wouldPromptOnLeave,DISCARD_CHOICES,DISCARD_MINUTES,PRESSURE_IDLE_MS,addAway,AWAY_IDLE_SECONDS,Promise,console,performance,URL,Date:Clock,Map,Set,Uint8Array,TextEncoder,structuredClone,btoa,
+  const context = vm.createContext({chrome,RecentTabs,LIMIT,safeURL,inactiveTabs,duplicateTabs,lastActive,INACTIVE_MS,discardCandidates,wouldPromptOnLeave,sortPlan,DISCARD_CHOICES,DISCARD_MINUTES,PRESSURE_IDLE_MS,addAway,AWAY_IDLE_SECONDS,Promise,console,performance,URL,Date:Clock,Map,Set,Uint8Array,TextEncoder,structuredClone,btoa,
     fetch:async()=>({blob:async()=>({})}),OffscreenCanvas:Canvas,
     createImageBitmap:async()=>({width:1920,height:1080,close(){bitmapClosed++;}}),
     setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId;},clearTimeout:id=>timers.delete(id)});
@@ -524,4 +529,29 @@ test('an alarm left by an older version that checked every 15 minutes is replace
   h.alarms.set('auto-discard',{name:'auto-discard',periodInMinutes:15});
   await h.request({type:'settings',scope:'all',previews:true});
   assert.equal(h.alarms.get('auto-discard').periodInMinutes,5);
+});
+test('sorting reorders each window by title, leaves pinned tabs and groups in place, and undo restores it',async()=>{
+  const h=await harness();
+  const titles=['Zoom','飞书文档','Apple','百度','GitHub','阿里','Notion','2026 计划'];
+  h.data.filter(t=>t.windowId===1).forEach((t,i)=>{t.title=titles[i];});
+  h.data[0].pinned=true;                                  // Zoom stays first
+  h.data[3].groupId=5;h.data[4].groupId=5;h.data[5].groupId=5; // 百度, GitHub, 阿里 in one group
+  const strip=()=>h.data.filter(t=>t.windowId===1).sort((a,b)=>a.index-b.index).map(t=>t.title);
+  const result=await h.request({type:'sort-tabs',by:'title'});
+  assert.deepEqual(strip(),['Zoom','Apple','飞书文档','阿里','百度','GitHub','2026 计划','Notion']);
+  assert.ok(result.moved>0);
+  assert.deepEqual(h.data.filter(t=>t.groupId===5).map(t=>t.index).sort(),[3,4,5]);
+  await h.request({type:'restore-order',items:result.previous});
+  assert.deepEqual(strip(),['Zoom','飞书文档','Apple','百度','GitHub','阿里','Notion','2026 计划']);
+  assert.ok(!h.operations.some(o=>o[0]==='group'||o[0]==='ungroup'));
+  assert.equal((await h.request({type:'sort-tabs',by:'nonsense'})).ok,false);
+});
+test('sorting by recent activity puts the tab on screen first, then the latest used',async()=>{
+  const h=await harness();
+  const w=h.data.filter(t=>t.windowId===1);
+  w.forEach((t,i)=>{t.lastAccessed=1000+i;});           // later tabs were used more recently
+  const result=await h.request({type:'sort-tabs',by:'recent'});
+  assert.deepEqual(w.sort((a,b)=>a.index-b.index).map(t=>t.id),[1,8,7,6,5,4,3,2]);
+  assert.equal((await h.request({type:'sort-tabs',by:'recent'})).moved,0);
+  assert.equal(result.previous.length,8); // window 2 was already in order, so only window 1 is recorded
 });

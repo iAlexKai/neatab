@@ -1,4 +1,4 @@
-import { RecentTabs, LIMIT, safeURL, inactiveTabs, duplicateTabs, lastActive, INACTIVE_MS, discardCandidates, wouldPromptOnLeave, DISCARD_CHOICES, DISCARD_MINUTES, PRESSURE_IDLE_MS, addAway, AWAY_IDLE_SECONDS } from './core.mjs';
+import { RecentTabs, LIMIT, safeURL, inactiveTabs, duplicateTabs, lastActive, INACTIVE_MS, discardCandidates, wouldPromptOnLeave, sortPlan, DISCARD_CHOICES, DISCARD_MINUTES, PRESSURE_IDLE_MS, addAway, AWAY_IDLE_SECONDS } from './core.mjs';
 
 const HOST = 'app.neatab.helper';
 const model = new RecentTabs();
@@ -457,6 +457,47 @@ async function closeTab(id) {
   return closeTargets((await openTabs()).filter(t => t.id === id));
 }
 
+// Reorders every normal window's tab strip. Returns each tab's previous place for undo.
+async function sortTabs(by) {
+  const windows = await chrome.windows.getAll({windowTypes: ['normal']});
+  const previous = [];
+  let moved = 0;
+  for (const window of windows.filter(w => !w.incognito)) {
+    const tabs = (await chrome.tabs.query({windowId: window.id})).map(t => ({...t, lastActive: lastActive(t, seen)}));
+    const plan = sortPlan(tabs, by, t => !!t.url?.startsWith(MANAGER_PAGE));
+    if (!plan.length) continue;
+    previous.push(...tabs.map(t => ({id: t.id, windowId: window.id, index: t.index})));
+    moved += plan.filter(m => tabs.find(t => t.id === m.id).index !== m.index).length;
+    await applyMoves(plan, tabs);
+  }
+  return {ok: true, moved, previous};
+}
+
+async function applyMoves(moves, before) {
+  for (const {id, index} of moves) {
+    try { await chrome.tabs.move(id, {index}); } catch { /* closed meanwhile */ }
+  }
+  // Moves stay inside one group's span, but put a tab back if Chrome ever regrouped it.
+  for (const tab of before) {
+    const now = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!now || (now.groupId ?? -1) === (tab.groupId ?? -1)) continue;
+    try {
+      if (tab.groupId >= 0) await chrome.tabs.group({groupId: tab.groupId, tabIds: [tab.id]});
+      else await chrome.tabs.ungroup(tab.id);
+    } catch { /* the group is gone */ }
+  }
+}
+
+async function restoreOrder(items) {
+  const valid = (Array.isArray(items) ? items : []).filter(t => Number.isInteger(t?.id) && Number.isInteger(t.index));
+  const tabs = (await chrome.tabs.query({windowType: 'normal'})).filter(t => !t.incognito);
+  const open = new Map(tabs.map(t => [t.id, t]));
+  // Only tabs still in the window they were sorted in; ascending index rebuilds the old strip.
+  const moves = valid.filter(t => open.get(t.id)?.windowId === t.windowId).sort((a, b) => a.index - b.index);
+  await applyMoves(moves, moves.map(t => open.get(t.id)));
+  return {ok: true, restored: moves.length};
+}
+
 async function restoreClosed(items) {
   const windows = new Set((await chrome.windows.getAll({windowTypes: ['normal']})).map(w => w.id));
   const valid = (Array.isArray(items) ? items : []).filter(t => typeof t?.url === 'string' && t.url &&
@@ -615,6 +656,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     else if (message.type === 'close-duplicates') respond(await closeDuplicates(message.ids));
     else if (message.type === 'close-tab') respond(await closeTab(message.id));
     else if (message.type === 'restore-closed') respond(await restoreClosed(message.items));
+    else if (message.type === 'sort-tabs' && ['title', 'recent'].includes(message.by)) respond(await sortTabs(message.by));
+    else if (message.type === 'restore-order') respond(await restoreOrder(message.items));
     else if (message.type === 'activate') respond(await activate(message.tabId));
     else if (message.type === 'settings') {
       invalidateCapture();

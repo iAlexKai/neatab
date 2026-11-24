@@ -30,6 +30,9 @@ li.keep .tag{color:light-dark(#4f8c66,#86c49c)}
 .views button[aria-selected=true]{background:light-dark(#fff,#3b3448);color:inherit;box-shadow:0 1px 2px rgb(0 0 0 / .08)}
 .views span{font-size:10px;opacity:.7;margin-left:2px}
 h2{font-size:10px;font-weight:600;letter-spacing:.5px;color:light-dark(#8c8696,#a49aaf);margin:18px 0 6px}
+.sort{display:flex;align-items:center;gap:14px;font-size:11px;color:light-dark(#8c8696,#a49aaf);margin:0 0 4px}
+.sort .text-button{font-size:11px;font-weight:500;color:light-dark(#7b5fc1,#c4aff4)}
+.sort .text-button:hover{text-decoration:underline;filter:none}
 .ungrouped{margin:14px 0}
 .tab-group{--group:light-dark(#5f6368,#dadce0);--group-text:light-dark(#fff,#202124);margin:14px 0;padding-left:10px;border-left:3px solid var(--group)}
 .tab-group[data-color=blue]{--group:light-dark(#1a73e8,#8ab4f8)}

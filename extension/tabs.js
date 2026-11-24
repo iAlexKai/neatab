@@ -9,8 +9,10 @@ const VIEWS = {
 };
 let view = location.hash === '#inactive' ? 'inactive' : 'all';
 let state = {all: [], groups: [], inactive: [], now: Date.now()};
-let lastClosed = [];
+// The toast's undo: reopen closed tabs, or put sorted tabs back.
+let undo = null;
 let toastTimer;
+const SORTED = {title: '已按标题首字母排序', recent: '已按最近活跃排序'};
 
 async function refresh() {
   try {
@@ -44,6 +46,7 @@ function render() {
   $('primary').textContent = targets.length ? `${label} (${targets.length})` : label;
   $('primary').disabled = !targets.length;
   $('empty').hidden = !!items.length;
+  $('sort').hidden = view !== 'all' || !items.length;
   if (view === 'all') {
     $('list').replaceChildren(...windows.map(id => {
       const tabs = state.all.filter(t => t.windowId === id);
@@ -132,17 +135,31 @@ async function closeTabs(message) {
   try {
     const result = await send(message);
     if (!result?.ok) throw new Error(result?.error || '关闭失败');
-    if (result.closed.length) toast(result.closed);
+    if (result.closed.length) toast(`已关闭 ${result.closed.length} 个标签页`, async () => {
+      const reopened = await send({type: 'restore-closed', items: result.closed});
+      if (reopened?.restored < result.closed.length) showError(`${result.closed.length - reopened.restored} 个内部页面无法由扩展重新打开`);
+    });
     await refresh();
   } catch (error) { showError(String(error)); }
 }
 
-function toast(closed) {
-  lastClosed = closed;
-  $('toast-text').textContent = `已关闭 ${closed.length} 个标签页`;
+async function sortTabs(by) {
+  try {
+    const result = await send({type: 'sort-tabs', by});
+    if (!result?.ok) throw new Error(result?.error || '排序失败');
+    if (result.moved) toast(`${SORTED[by]}，移动了 ${result.moved} 个标签页`, () => send({type: 'restore-order', items: result.previous}));
+    else toast(`${SORTED[by].replace('已', '已经是')}`);
+    await refresh();
+  } catch (error) { showError(String(error)); }
+}
+
+function toast(text, action = null) {
+  undo = action;
+  $('toast-text').textContent = text;
+  $('undo').hidden = !action;
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; lastClosed = []; }, 8000);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; undo = null; }, 8000);
 }
 
 function showError(error) { $('error').textContent = error; $('error').hidden = false; }
@@ -157,13 +174,13 @@ $('primary').addEventListener('click', () => view === 'all'
   ? closeTabs({type: 'close-duplicates', ids: state.all.filter(t => t.duplicate === 'close').map(t => t.id)})
   : closeTabs({type: 'close-inactive', ids: state.inactive.map(t => t.id), minIdle: INACTIVE_MS}));
 $('undo').addEventListener('click', async () => {
-  const pending = lastClosed; lastClosed = [];
+  const pending = undo; undo = null;
   clearTimeout(toastTimer); $('toast').hidden = true;
-  if (!pending.length) return;
-  const result = await send({type: 'restore-closed', items: pending});
-  if (result?.restored < pending.length) showError(`${pending.length - result.restored} 个内部页面无法由扩展重新打开`);
+  if (!pending) return;
+  try { await pending(); } catch (error) { showError(String(error)); }
   await refresh();
 });
+for (const button of document.querySelectorAll('[data-sort]')) button.addEventListener('click', () => sortTabs(button.dataset.sort));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
 await refresh();
 setInterval(refresh, 30000);

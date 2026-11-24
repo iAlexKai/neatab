@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RecentTabs, cycle, displayHost, supportsCopyLink, supportsCopyToast, inactiveTabs, idleLabel, idleGroup, duplicateTabs, discardCandidates, wouldPromptOnLeave, tabSections, addAway, awayTime, AWAY_KEEP_MS, INACTIVE_MS, DISCARD_MS} from '../extension/core.mjs';
+import {RecentTabs, cycle, displayHost, supportsCopyLink, supportsCopyToast, inactiveTabs, idleLabel, idleGroup, duplicateTabs, discardCandidates, wouldPromptOnLeave, tabSections, initialLetter, sortPlan, addAway, awayTime, AWAY_KEEP_MS, INACTIVE_MS, DISCARD_MS} from '../extension/core.mjs';
 
 const tabs = Array.from({length: 12}, (_, n) => ({id: n + 1, windowId: n < 8 ? 1 : 2,
   index: n, title: `Tab ${n + 1}`, lastAccessed: 100 - n}));
@@ -130,4 +130,15 @@ test('away intervals merge, prune after the keep window, and are subtracted from
   assert.deepEqual(inactiveTabs(tabs,{},now,9*h,weekend).map(t=>[t.id,t.idle]),[[2,10*h]]);
   assert.deepEqual(inactiveTabs(tabs,{},now,0,weekend).map(t=>t.idle),[10*h,2*h]);
   assert.deepEqual(inactiveTabs(tabs,{},now).map(t=>t.idle),[70*h,62*h]);
+});
+test('first letters file Chinese titles by pinyin beside Latin ones',()=>{
+  assert.deepEqual(['飞书','Figma','阿里','apple','向量库','驴','龙','2026','😀',''].map(initialLetter),
+    ['F','F','A','A','X','L','L','','','']);
+});
+test('a sort plan never moves pinned or fixed tabs and sorts each group on its own',()=>{
+  const tab=(id,index,title,extra={})=>({id,index,title,groupId:-1,...extra});
+  const tabs=[tab(1,0,'Z',{pinned:true}),tab(2,1,'C'),tab(3,2,'A'),tab(4,3,'manager',{fixed:true}),tab(5,4,'B'),tab(6,5,'Y',{groupId:9}),tab(7,6,'X',{groupId:9})];
+  const plan=sortPlan(tabs,'title',t=>!!t.fixed);
+  assert.deepEqual(plan,[{id:3,index:1},{id:2,index:2},{id:7,index:5},{id:6,index:6}]);
+  assert.deepEqual(sortPlan([tab(1,0,'A'),tab(2,1,'B')],'title'),[]);
 });

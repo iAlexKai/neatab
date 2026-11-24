@@ -7,7 +7,7 @@ const key = existing.key || generateKeyPairSync('rsa', {modulusLength: 2048}).pu
 const id = [...createHash('sha256').update(Buffer.from(key, 'base64')).digest().subarray(0, 16)]
   .map(b => String.fromCharCode(97 + (b >> 4), 97 + (b & 15))).join('');
 const manifest = {
-  manifest_version: 3, name: 'Neatab · 最近标签切换与整理', version: '2.7.0',
+  manifest_version: 3, name: 'Neatab · 最近标签切换与整理', version: '2.8.0',
   description: '在 Chrome 中获得 Arc 最核心的标签体验：Option+Tab 切换最近标签页，一键关闭重复页和不活跃标签页。',
   minimum_chrome_version: '121', key,
   permissions: ['tabs', 'tabGroups', 'idle', 'storage', 'nativeMessaging', 'alarms', 'scripting'],
