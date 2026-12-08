@@ -85,18 +85,21 @@ struct FrameDecoder {
     mutating func append(_ bytes: Data) throws -> [Data] {
         buffer.append(bytes)
         var frames: [Data] = []
-        while buffer.count >= 4 {
-            let size = Int(buffer.prefix(4).enumerated().reduce(UInt32(0)) {
-                $0 | UInt32($1.element) << (8 * $1.offset)
-            })
+        var start = buffer.startIndex
+        while buffer.endIndex - start >= 4 {
+            let size = (0..<4).reduce(0) { $0 | Int(buffer[start + $1]) << (8 * $1) }
             guard size > 0 && size <= 2_000_000 else { throw WireError.oversized }
-            guard buffer.count >= size + 4 else { break }
-            frames.append(Data(buffer.dropFirst(4).prefix(size)))
-            buffer.removeFirst(size + 4)
+            guard buffer.endIndex - start >= size + 4 else { break }
+            frames.append(buffer.subdata(in: start + 4 ..< start + 4 + size))
+            start += size + 4
         }
+        // Copy the unread tail into fresh storage. removeFirst only moves a slice's start, so
+        // the backing buffer kept every byte ever received (2.9 GB after two weeks).
+        if start != buffer.startIndex { buffer = buffer.subdata(in: start ..< buffer.endIndex) }
         return frames
     }
     var hasPartialFrame: Bool { !buffer.isEmpty }
+    var storedBytes: Int { buffer.count }
 }
 
 func encodeFrame(_ object: [String: Any]) throws -> Data {

@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import Darwin
 
-let helperVersion = "2.7.0"
+let helperVersion = "2.8.1"
 
 func isCopyLinkShortcut(_ code: Int64, _ flags: CGEventFlags) -> Bool {
     code == 8 && flags.contains(.maskCommand) && flags.contains(.maskShift) &&
@@ -38,18 +38,22 @@ final class NativeWire {
             var decoder = FrameDecoder()
             do {
                 var scratch = [UInt8](repeating: 0, count: 65536)
-                while true {
-                    // POSIX read returns currently available bytes. Foundation's read(upToCount:)
-                    // may wait to fill its requested count on a pipe, stalling small messages.
-                    let size = Darwin.read(STDIN_FILENO, &scratch, scratch.count)
-                    if size < 0 && errno == EINTR { continue }
-                    if size <= 0 { break }
-                    let chunk = Data(scratch.prefix(size))
-                    for frame in try decoder.append(chunk) {
-                        guard let value = try JSONSerialization.jsonObject(with: frame) as? [String: Any] else {
-                            throw WireError.malformed
+                var open = true
+                while open {
+                    // This loop never returns to a run loop, so without its own pool every
+                    // autoreleased string JSONSerialization made (screenshots included) lived forever.
+                    try autoreleasepool {
+                        // POSIX read returns currently available bytes. Foundation's read(upToCount:)
+                        // may wait to fill its requested count on a pipe, stalling small messages.
+                        let size = Darwin.read(STDIN_FILENO, &scratch, scratch.count)
+                        if size < 0 && errno == EINTR { return }
+                        if size <= 0 { open = false; return }
+                        for frame in try decoder.append(Data(scratch.prefix(size))) {
+                            guard let value = try JSONSerialization.jsonObject(with: frame) as? [String: Any] else {
+                                throw WireError.malformed
+                            }
+                            DispatchQueue.main.async { onMessage(value) }
                         }
-                        DispatchQueue.main.async { onMessage(value) }
                     }
                 }
             } catch { /* A malformed peer terminates this host rather than executing commands. */ }
@@ -461,6 +465,10 @@ func selfTest() throws {
     let decoded = try JSONSerialization.jsonObject(with: frames[0]) as! [String: String]
     check(decoded["title"] == "中文 👋", "UTF-8 round trip")
     frames = try decoder.append(frame + frame); check(frames.count == 2, "coalesced frames")
+    frames = try decoder.append(frame + frame.prefix(5))
+    check(frames.count == 1 && decoder.storedBytes == 5, "only the unread tail is kept")
+    frames = try decoder.append(frame.dropFirst(5))
+    check(frames.count == 1 && decoder.storedBytes == 0, "split frame completes after compaction")
     do { _ = try decoder.append(Data([255, 255, 255, 127])); check(false, "oversized frame") }
     catch { check(true, "oversized rejected") }
     check(isCopyLinkShortcut(8, [.maskCommand, .maskShift]), "Command Shift C matches")
